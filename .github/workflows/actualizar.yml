@@ -1,8 +1,6 @@
 name: Actualizar dashboard
 on:
-  schedule:
-    - cron: "0 14 * * *"   # 11:00 Argentina (1 por dia: la cuota de Tuya es ~26.000 consultas/mes)
-  workflow_dispatch:        # permite correrlo a mano
+  workflow_dispatch:        # solo a mano: se actualiza cuando lo pide el encargado de incidencias (cuota Tuya ~26.000 consultas/mes)
 
 permissions:
   contents: write           # para guardar el historial cifrado (historial.enc)
