@@ -1,9 +1,7 @@
 name: Actualizar dashboard
 on:
   schedule:
-    - cron: "0 11 * * *"   # 08:00 Argentina
-    - cron: "30 14 * * *"  # 11:30 Argentina
-    - cron: "0 17 * * *"   # 14:00 Argentina
+    - cron: "0 14 * * *"   # 11:00 Argentina (1 por dia: la cuota de Tuya es ~26.000 consultas/mes)
   workflow_dispatch:        # permite correrlo a mano
 
 permissions:
