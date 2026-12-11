@@ -387,6 +387,15 @@ td:first-child{font-weight:500}
 .fdiag p.r{background:var(--bad-soft)}.fdiag p.a{background:var(--warn-soft)}.fdiag p.v{background:var(--ok-soft)}
 .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .fsvg text{font-size:10px;fill:var(--mut)}
+.fheat{display:grid;grid-template-columns:44px repeat(24,minmax(0,1fr));gap:2px;font-size:10px}
+.fheat div{height:20px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-weight:600}
+.fheat.fbig div{height:34px;font-size:11.5px}
+.fheat .l{background:none!important;color:var(--mut);justify-content:flex-start;font-weight:500;height:auto!important}
+.fheat .l.c{justify-content:center;font-size:10px}
+@media(max-width:860px){.fheat{grid-template-columns:30px repeat(24,minmax(0,1fr));gap:1px;font-size:8px}.fheat.fbig div{height:26px;font-size:8.5px}.fheat .l.c{font-size:7.5px}}
+.ffr{display:grid;grid-template-columns:auto 1fr 26px 1fr 26px;gap:10px 10px;align-items:center;font-size:13px}
+.ffr .fb{height:14px;background:var(--line2);border-radius:7px;overflow:hidden}.ffr .fb i{display:block;height:100%;border-radius:7px}
+.ffr .fn{font-weight:600;text-align:right}
 @media(max-width:1200px){.fkpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:860px){.fgrid{grid-template-columns:1fr}.fkpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body>
@@ -804,11 +813,10 @@ function mostrarFicha(id){
   <div class="card"><h3>Línea de tiempo · últimos 30 días</h3>
     <div class="ley"><span><i style="background:#16a34a"></i>Online</span><span><i style="background:#dc2626"></i>Offline</span><span><i style="background:#e6e7ef"></i>Sin datos</span><span class="mut">cada fila es un día, de 0 a 24 h</span></div>
     ${lineaTiempo(eps, f.desde)}</div>
-  <div class="fgrid">
-    <div class="card"><h3>¿A qué hora se corta y a qué hora vuelve? <span class="mut" style="font-weight:400;font-size:12.5px">(30 días)</span></h3>
-      <div class="ley"><span><i style="background:#dc2626"></i>Se corta</span><span><i style="background:#16a34a"></i>Vuelve</span></div>${barrasHora(hOff, hOn)}</div>
-    <div class="card"><h3>Memoria SD</h3>${graficoSD(sd)}</div>
-  </div>
+  <div class="card"><h3>¿En qué horario suele estar offline?</h3>
+    <div class="mini" style="margin:-8px 0 12px">% del tiempo que estuvo <b>sin conexión</b> en cada hora · últimos 30 días</div>
+    ${mapaOffline(eps, f.desde)}</div>
+  <div class="card"><h3>Memoria SD</h3>${graficoSD(sd)}</div>
   <div class="card"><h3>Últimos cortes</h3><div class="wrap" style="max-height:none"><table><thead><tr><th>Se cortó</th><th>Volvió</th><th>Duró</th><th>Tipo</th></tr></thead><tbody>
     ${eps.slice(-15).reverse().map(([a, b]) => { const m = ((b || GEN) - a) / MIN;
       return `<tr><td>${fF(a)}</td><td>${b ? fF(b) : '<b class="bad">sigue offline</b>'}</td><td>${durF(m)}</td><td class="mut">${m < 10 ? 'Micro-corte' : esNoct(a, b) ? 'Noche (cierre del local)' : 'Corte'}</td></tr>`; }).join('')
@@ -833,15 +841,64 @@ function lineaTiempo(eps, desde){
   return s + '</svg>';
 }
 function barrasHora(a, b){
-  const W = 480, H = 140, mx = Math.max(1, ...a, ...b), bw = (W - 8) / 24;
-  let s = `<svg class="fsvg" viewBox="0 0 ${W} ${H + 16}" width="100%">`;
-  for (let h = 0; h < 24; h++) {
-    const x = 4 + h * bw, ha = a[h] / mx * H, hb = b[h] / mx * H;
-    s += `<rect x="${x + 1}" y="${H - ha}" width="${bw / 2 - 1.5}" height="${ha}" fill="#dc2626" rx="1.5"><title>${h} h: ${a[h]} cortes</title></rect>`
-       + `<rect x="${x + bw / 2}" y="${H - hb}" width="${bw / 2 - 1.5}" height="${hb}" fill="#16a34a" rx="1.5"><title>${h} h: ${b[h]} vueltas</title></rect>`;
-    if (h % 3 === 0) s += `<text x="${x}" y="${H + 12}">${String(h).padStart(2, '0')}</text>`;
+  // Franjas del día: más fácil de leer que 24 barritas
+  const FR = [['Madrugada', '0 a 6 h', 0], ['Mañana', '6 a 12 h', 6], ['Tarde', '12 a 18 h', 12], ['Noche', '18 a 24 h', 18]];
+  const suma = (v, i) => v.slice(i, i + 6).reduce((x, y) => x + y, 0);
+  const fo = FR.map(f => suma(a, f[2])), fv = FR.map(f => suma(b, f[2]));
+  const to = fo.reduce((x, y) => x + y, 0), tv = fv.reduce((x, y) => x + y, 0);
+  if (!to && !tv) return '<div class="mut">Sin cortes de 10 min o más en los últimos 30 días.</div>';
+  const mx = Math.max(1, ...fo, ...fv);
+  const top = (v, t) => { const i = v.indexOf(Math.max(...v)); return t ? FR[i][0].toLowerCase() + ' (' + FR[i][1] + ')' : null; };
+  const hTop = v => { const m = Math.max(...v); return m ? v.indexOf(m) : null; };
+  let frase = to ? `Se corta más seguido a la <b>${top(fo, to)}</b>` : 'Sin cortes';
+  frase += tv ? ` y vuelve más seguido a la <b>${top(fv, tv)}</b>.` : '.';
+  const ho = hTop(a), hv = hTop(b);
+  const det = [ho !== null ? `hora con más cortes: <b>${String(ho).padStart(2, '0')} h</b> (${a[ho]} de ${to})` : '',
+               hv !== null ? `hora con más vueltas: <b>${String(hv).padStart(2, '0')} h</b> (${b[hv]} de ${tv})` : ''].filter(Boolean).join(' · ');
+  const barra = (v, c) => `<span class="fb"><i style="width:${v * 100 / mx}%;background:${c}"></i></span><span class="fn">${v}</span>`;
+  return `<p style="margin:0 0 4px;font-size:14px">${frase}</p><div class="mini" style="margin:0 0 14px">${det}</div>
+    <div class="ffr"><span></span><span class="mut">Se cortó</span><span></span><span class="mut">Volvió</span><span></span>
+    ${FR.map((f, i) => `<span><b>${f[0]}</b><br><span class="mut">${f[1]}</span></span>${barra(fo[i], '#dc2626')}${barra(fv[i], '#16a34a')}`).join('')}</div>`;
+}
+function mapaOffline(eps, desde){
+  // Minutos offline / minutos con datos, por hora del día y por día de la semana × hora
+  const ini = Math.max(GEN - 30 * DIA, desde || 0);
+  const offH = Array(24).fill(0), covH = Array(24).fill(0);
+  const offW = [...Array(7)].map(() => Array(24).fill(0)), covW = [...Array(7)].map(() => Array(24).fill(0));
+  let t = Math.floor(ini / HR) * HR;
+  for (; t < GEN; t += HR) {
+    const a = Math.max(t, ini), b = Math.min(t + HR, GEN); if (b <= a) continue;
+    const loc = new Date(a - 3 * HR), h = loc.getUTCHours(), w = (loc.getUTCDay() + 6) % 7;
+    let o = 0; eps.forEach(([p, q]) => { const x = Math.max(p, a), y = Math.min(q || GEN, b); if (y > x) o += y - x; });
+    covH[h] += b - a; offH[h] += o; covW[w][h] += b - a; offW[w][h] += o;
   }
-  return s + '</svg>' + (mx === 1 && !a.some(Boolean) ? '<div class="mini">Sin cortes de 10 min o más en los últimos 30 días.</div>' : '');
+  const pct = (o, c) => c ? Math.round(o * 100 / c) : null;
+  const pH = offH.map((o, h) => pct(o, covH[h]));
+  if (pH.every(v => v === null)) return '<div class="mut">Sin datos suficientes.</div>';
+  const color = v => v === null ? '#f4f5f9' : v <= 2 ? '#d9f2e1' : `rgba(220,38,38,${(0.15 + 0.85 * Math.sqrt(v / 100)).toFixed(2)})`;
+  const tinta = v => v !== null && v >= 40 ? '#fff' : (v !== null && v <= 2 ? '#15803d' : '#16162e');
+  const hh = h => String(h).padStart(2, '0');
+  // Frase: horario más largo que anda bien (<= 5 % offline) y horas peores
+  let mejor = [0, 0], cur = null;
+  for (let k = 0; k < 48; k++) { const v = pH[k % 24]; if (v !== null && v <= 5) { if (cur === null) cur = k; if (k - cur + 1 > mejor[1] - mejor[0] && k - cur + 1 <= 24) mejor = [cur, k + 1]; } else cur = null; }
+  const peores = pH.map((v, h) => [h, v]).filter(x => x[1] !== null && x[1] > 5).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const prom = Math.round(offH.reduce((a, b) => a + b, 0) * 100 / Math.max(1, covH.reduce((a, b) => a + b, 0)));
+  let frase = '';
+  if (mejor[1] - mejor[0] >= 24) frase = 'Anduvo bien <b>todo el día</b>: casi no estuvo offline en ninguna hora.';
+  else {
+    frase = mejor[1] > mejor[0] ? `Anda bien de <b>${hh(mejor[0] % 24)} a ${hh(mejor[1] % 24)} h</b> (offline 5% del tiempo o menos).` : 'No hay ningún horario en que ande bien de forma pareja.';
+    if (peores.length) frase += ` Donde más se cae: ${peores.map(([h, v]) => `<b>${hh(h)} h</b> (${v}%)`).join(', ')}.`;
+  }
+  const celda = (v, big, tit) => `<div title="${tit}" style="background:${color(v)};color:${tinta(v)}">${v === null ? '' : (big || v >= 10 ? v : '')}</div>`;
+  let html = `<p style="margin:0 0 12px;font-size:14px">${frase} <span class="mut">En promedio estuvo offline el ${prom}% del tiempo.</span></p>`;
+  html += '<div class="fheat fbig"><div class="l"></div>' + pH.map((_, h) => `<div class="l c">${hh(h)}</div>`).join('');
+  html += '<div class="l"><b>Todos</b></div>' + pH.map((v, h) => celda(v, true, hh(h) + ' h: ' + (v === null ? 'sin datos' : v + '% offline'))).join('') + '</div>';
+  html += '<div class="mini" style="margin:14px 0 6px">Por día de la semana</div><div class="fheat">';
+  ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].forEach((d, w) => {
+    html += `<div class="l">${d}</div>` + offW[w].map((o, h) => { const v = pct(o, covW[w][h]); return celda(v, false, d + ' ' + hh(h) + ' h: ' + (v === null ? 'sin datos' : v + '% offline')); }).join('');
+  });
+  html += '</div><div class="ley" style="margin-top:12px"><span><i style="background:#d9f2e1"></i>Online (anda bien)</span><span><i style="background:rgba(220,38,38,.45)"></i>Offline parte de la hora</span><span><i style="background:#dc2626"></i>Offline casi toda la hora</span><span class="mut">el número es el % de tiempo offline</span></div>';
+  return html;
 }
 function graficoSD(p){
   if (!p.length) return '<div class="mut">Todavía no hay historial de memoria. Se guarda un dato por día desde el 11/12/2026, así que el gráfico se va armando solo.</div>';
