@@ -157,6 +157,10 @@ with ThreadPoolExecutor(max_workers=HILOS) as ex:
             dev.setdefault("cubierto", AHORA - DIAS_LOG * 86400 * 1000)   # desde cuándo hay datos
             consultas += 1
         dev["online"] = c["online"]
+        if c["sd_pct"] is not None:             # % de SD ocupado: una muestra por día (la última)
+            dia = AHORA // 86400000
+            muestras = [p for p in dev.get("sd", []) if p[0] // 86400000 != dia]
+            dev["sd"] = (muestras + [[AHORA, c["sd_pct"]]])[-180:]
         if not c["online"]:
             cortes = [t for t, e in dev["ev"] if e == historial.OFFLINE]
             c["corte"] = max(cortes) if cortes else None
@@ -177,6 +181,20 @@ off = total - on
 sd = sum(1 for c in camaras if c["tipo"] == "SD")
 pct = round(on * 100 / total, 1) if total else 0
 print(f"Total: {total} | Online: {on} | Offline: {off} | Disponibilidad: {pct}% | Problemas de SD: {sd}")
+
+# ---------- Ficha por cámara: eventos de los últimos días + historial de SD ----------
+VENTANA_MIN = 31 * 1440
+BASE_MIN = AHORA // 60000 - VENTANA_MIN
+FICHAS = {}
+for c in camaras:
+    d = HIST["dispositivos"].get(c["id"], {})
+    ev = d.get("ev", [])
+    rec = [[t // 60000 - BASE_MIN, e] for t, e in ev if t // 60000 >= BASE_MIN]
+    antes = [[0, e] for t, e in ev if t // 60000 < BASE_MIN][-1:]     # estado al empezar la ventana
+    FICHAS[c["id"]] = {"ev": antes + rec, "sd": d.get("sd", []),
+                       "desde": d.get("cubierto") or (ev[0][0] if ev else None)}
+FICHAS_JSON = json.dumps({"base": BASE_MIN, "c": FICHAS}, separators=(",", ":"))
+print(f"Fichas: {len(FICHAS)} cámaras, {len(FICHAS_JSON) // 1024} KB.")
 
 # ---------- Logo ----------
 logo_html = '<span class="logo-txt">gett</span>'
@@ -349,6 +367,28 @@ td:first-child{font-weight:500}
   .wrap td[colspan]{justify-content:center}.wrap td[colspan]::before{display:none}
   tbody tr:hover td{background:none}
 }
+/* ---------- Ficha de cámara ---------- */
+.lnk{color:inherit;cursor:pointer;text-decoration:underline dotted var(--mut);text-underline-offset:3px}
+.lnk:hover{color:var(--brand)}
+.fbus{display:flex;gap:8px;margin-bottom:8px}
+.fbus input{flex:1;min-width:0;font:inherit;font-size:15px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.fbus button{font:inherit;font-weight:600;padding:0 20px;border:0;border-radius:12px;background:var(--brand);color:#fff;cursor:pointer}
+.fchips{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 16px;align-items:center}
+.fchip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:13px;display:inline-flex;gap:7px;align-items:center}
+.fchip.sel{border-color:var(--brand);box-shadow:0 0 0 2px var(--pat-soft)}
+.fchip i{width:8px;height:8px;border-radius:50%;flex:none}
+.fhead{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.fhead .t{font-size:19px;font-weight:700;letter-spacing:-.3px}
+.fmeta{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 18px;margin-top:14px;font-size:13.5px}
+.fmeta b{display:block;font-size:11.5px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+.fkpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.fkpis .kpi .v{font-size:24px}
+.fdiag p{margin:0 0 6px;padding:8px 12px;border-radius:8px;background:var(--pat-soft)}
+.fdiag p.r{background:var(--bad-soft)}.fdiag p.a{background:var(--warn-soft)}.fdiag p.v{background:var(--ok-soft)}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.fsvg text{font-size:10px;fill:var(--mut)}
+@media(max-width:1200px){.fkpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:860px){.fgrid{grid-template-columns:1fr}.fkpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body>
 
 <div class="mtop"><div class="brand">__LOGO__<b>Remoto</b></div><div>Datos al __FECHA__</div></div>
@@ -360,6 +400,7 @@ td:first-child{font-weight:500}
     <a id="v-off" onclick="vista('off')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.3-1.6M2 8.8a15 15 0 0 1 4.2-2.7M22 8.8A15 15 0 0 0 10.7 5M12 20h.01"/></svg><span class="l">Offline</span><span class="s">Offline</span><span class="cnt r" id="nOff"></span></a>
     <a id="v-sd" onclick="vista('sd')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM9 6v3M12 6v3M15 7v2"/></svg><span class="l">Problemas de SD</span><span class="s">SD</span><span class="cnt a" id="nSd"></span></a>
     <a id="v-stats" onclick="vista('stats')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M8 17v-5M13 17V8M18 17v-3"/></svg><span class="l">Estadísticas</span><span class="s">Estadísticas</span></a>
+    <a id="v-ficha" onclick="vista('ficha')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span class="l">Buscar cámara</span><span class="s">Buscar</span></a>
   </nav>
   <div class="foot"><b>Datos al __FECHA__</b>Se actualiza a pedido</div>
 </div>
@@ -442,11 +483,19 @@ td:first-child{font-weight:500}
   </tr></thead><tbody id="stb"></tbody></table></div>
   </section>
 
+  <section id="secFicha" hidden>
+  <div class="fbus"><input id="fq" placeholder="ID de cámara, número de local (ej. GR 4920) o nombre"><button onclick="buscarFicha()">Buscar</button></div>
+  <div class="mini">También podés tocar el nombre de cualquier cámara en las tablas para abrir su ficha.</div>
+  <div class="fchips" id="fchips"></div>
+  <div id="ficha"></div>
+  </section>
+
 </main>
 
 <script>
 const DATA = __DATA__;
 const STATS = __STATS__;
+const FICHAS = __FICHAS__;
 const $ = id => document.getElementById(id);
 // En el celular las tablas se ven como tarjetas: cada celda lleva el nombre de su columna
 function etiquetar(tb){
@@ -527,11 +576,12 @@ const VISTAS = {
   off:   ['Cámaras offline', 'Cámaras sin conexión en este momento'],
   sd:    ['Problemas de SD', 'Cámaras con la tarjeta de memoria faltante, llena o dañada'],
   stats: ['Estadísticas de conexión', 'Cortes, horarios y patrones de cada cámara y sucursal'],
+  ficha: ['Buscar cámara', 'Toda la información de una cámara: cortes, horarios, memoria y diagnóstico'],
 };
 $('nOff').textContent = DATA.filter(d => !d.online).length || '';
 $('nSd').textContent = DATA.filter(d => d.tipo === 'SD').length || '';
 function marcar(n){
-  ['todas','off','sd','stats'].forEach(x => $('v-' + x).classList.toggle('act', x === n));
+  ['todas','off','sd','stats','ficha'].forEach(x => $('v-' + x).classList.toggle('act', x === n));
 }
 function vista(n){
   if (!VISTAS[n]) n = 'todas';
@@ -540,8 +590,9 @@ function vista(n){
   try { history.replaceState(null, '', n === 'todas' ? location.pathname : '#' + n); } catch (e) {}
   window.scrollTo(0, 0);
   $('secStats').hidden = n !== 'stats';
-  $('secCam').hidden = n === 'stats';
-  if (n === 'stats') { marcar(n); return; }
+  $('secFicha').hidden = n !== 'ficha';
+  $('secCam').hidden = n === 'stats' || n === 'ficha';
+  if (n === 'stats' || n === 'ficha') { marcar(n); if (n === 'ficha') setTimeout(() => $('fq').focus(), 0); return; }
   $('q').value = ''; $('fModelo').value = '';
   $('fEstado').value = (n === 'off') ? 'off' : '';
   $('fTipo').value = (n === 'sd') ? 'SD' : '';
@@ -565,7 +616,7 @@ function pintar(){
     const sd = d.sd_total ? d.sd_total + ' GB (' + d.sd_pct + '% usado)' : '<span class="mut">sin dato</span>';
     const err = d.tipo === 'OK' ? '<span class="chip c-on">OK</span>'
       : '<span class="chip ' + (d.tipo === 'SD' ? 'c-sd' : 'c-off') + '">' + d.tipo + ': ' + d.detalle + '</span>';
-    return `<tr><td>${d.nombre}</td><td>${d.id}</td><td>${d.modelo}</td><td>${d.locacion}</td>
+    return `<tr><td><a class="lnk" onclick="abrirFicha('${d.id}')">${d.nombre}</a></td><td>${d.id}</td><td>${d.modelo}</td><td>${d.locacion}</td>
       <td>${estado}</td><td>${internet}</td><td>${corte}</td><td>${fmtDias(d.dias, d.aprox)}</td><td>${fmt(d.ultima)}</td><td>${sd}</td><td>${err}</td></tr>`;
   }).join('');
 }
@@ -626,7 +677,7 @@ function pintarStats(){
     return (typeof x === 'string' ? x.localeCompare(y, 'es', {numeric: true}) : x - y) * sD;
   });
   document.querySelectorAll('th[data-s]').forEach(th => th.querySelector('.fl').textContent = th.dataset.s === sK ? (sD === 1 ? ' ▲' : ' ▼') : '');
-  $('stb').innerHTML = r.map(f => `<tr><td>${f.nombre}</td><td>${f.loc}</td><td>${fmtDias(f.dias, f.aprox)}</td>
+  $('stb').innerHTML = r.map(f => `<tr><td><a class="lnk" onclick="abrirFicha('${f.id}')">${f.nombre}</a></td><td>${f.loc}</td><td>${fmtDias(f.dias, f.aprox)}</td>
     <td>${f.cortes}</td><td>${f.micro || '<span class="mut">0</span>'}</td><td>${f.vueltas}</td><td>${fmtMin(f.med)}</td><td>${fmtMin(f.max)}</td>
     <td>${f.hora === null ? '<span class="mut">—</span>' : String(f.hora).padStart(2,'0') + ' h <span class="mut">(' + f.hora_pct + '%)</span>'}</td>
     <td>${f.noct || '<span class="mut">0</span>'}</td>
@@ -634,12 +685,183 @@ function pintarStats(){
 }
 ['sq','sPatF'].forEach(id => $(id).addEventListener('input', pintarStats));
 pintarStats();
+
+// ================= Buscar cámara (ficha) =================
+const MIN = 60000, HR = 3600000, DIA = 86400000, GEN = STATS.generado;
+const TZ = 'America/Argentina/Buenos_Aires';
+const POR_ID = {}; DATA.forEach(d => POR_ID[d.id] = d);
+const fF = (t, o) => new Date(t).toLocaleString('es-AR', Object.assign({timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}, o || {})).replace(',', '');
+const fD = t => new Date(t).toLocaleDateString('es-AR', {timeZone: TZ, day: '2-digit', month: '2-digit'});
+const horaAR = t => (new Date(t - 3 * HR)).getUTCHours();
+const durF = m => m < 60 ? Math.max(0, Math.round(m)) + ' min' : m < 1440 ? (m / 60).toFixed(1).replace('.0', '') + ' h' : (m / 1440).toFixed(1).replace('.0', '') + ' días';
+const NOCHE = [19,20,21,22,23,0,1,2,3], MANANA = [6,7,8,9,10,11,12];
+const esNoct = (a, b) => b && NOCHE.includes(horaAR(a)) && MANANA.includes(horaAR(b)) && (b - a) >= 4 * HR && (b - a) <= 18 * HR;
+
+function eventosDe(id){
+  const f = FICHAS.c[id]; if (!f) return [];
+  return f.ev.map(([m, e]) => [(FICHAS.base + m) * MIN, e]);
+}
+function episodiosDe(ev, d){
+  const eps = []; let ini = null;
+  for (const [t, e] of ev) {
+    if (e === 2 && ini === null) ini = t;
+    else if (e === 1 && ini !== null) { eps.push([ini, t]); ini = null; }
+  }
+  if (ini !== null) eps.push([ini, null]);
+  // Offline ahora sin evento de corte en la ventana: cortada desde antes
+  if (d && !d.online && !(eps.length && eps[eps.length - 1][1] === null))
+    eps.push([d.corte || (FICHAS.base * MIN), null]);
+  return eps;
+}
+
+function normal(s){ return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[-_.]/g, ' ').replace(/ +/g, ' ').trim(); }
+function buscarFicha(){
+  const raw = $('fq').value.trim(), q = normal(raw);
+  $('fchips').innerHTML = ''; $('ficha').innerHTML = '';
+  if (!q) return;
+  let m = DATA.filter(d => d.id.toLowerCase() === raw.toLowerCase());
+  if (!m.length) {
+    // Si la búsqueda tiene un número (ej. "GR 4920"), ese número tiene que estar entero, no como parte de otro
+    const nums = q.match(/[0-9]+/g) || [], txt = q.replace(/[0-9]+/g, ' ').split(' ').filter(w => w.length > 1 && w !== 'gr');
+    m = DATA.filter(d => {
+      const h = normal(d.locacion + ' ' + d.nombre + ' ' + d.id);
+      return nums.every(n => new RegExp('(^|[^0-9])' + n + '(?![0-9])').test(h)) && txt.every(w => h.includes(w));
+    });
+  }
+  if (!m.length) { $('ficha').innerHTML = '<div class="card mut">No encontré ninguna cámara con "' + raw.replace(/</g, '&lt;') + '".</div>'; return; }
+  m.sort((a, b) => a.locacion.localeCompare(b.locacion, 'es', {numeric: true}) || a.nombre.localeCompare(b.nombre, 'es'));
+  const locs = new Set(m.map(d => d.locacion.trim()));
+  if (m.length > 1) {
+    const tit = locs.size === 1 ? m.length + ' cámaras en ' + [...locs][0] + ':' : m.length + ' cámaras encontradas:';
+    $('fchips').innerHTML = '<span class="mut">' + tit + '</span>' + m.slice(0, 40).map(d =>
+      `<span class="fchip" data-id="${d.id}"><i style="background:${d.online ? 'var(--ok)' : 'var(--bad)'}"></i>${locs.size > 1 ? '<span class="mut">' + d.locacion + ' ·</span> ' : ''}${d.nombre}</span>`).join('')
+      + (m.length > 40 ? '<span class="mut">… y ' + (m.length - 40) + ' más, afiná la búsqueda</span>' : '');
+    $('fchips').querySelectorAll('.fchip').forEach(ch => ch.onclick = () => mostrarFicha(ch.dataset.id));
+  }
+  mostrarFicha((m.find(d => !d.online) || m[0]).id);   // primero una offline, si hay
+}
+function abrirFicha(id){
+  const d = POR_ID[id]; if (!d) return;
+  vista('ficha'); $('fq').value = d.locacion.trim(); buscarFicha(); mostrarFicha(id);
+}
+$('fq').addEventListener('keydown', e => { if (e.key === 'Enter') buscarFicha(); });
+
+function mostrarFicha(id){
+  const d = POR_ID[id], st = FILA[id] || {}, f = FICHAS.c[id] || {ev: [], sd: []};
+  $('fchips').querySelectorAll('.fchip').forEach(ch => ch.classList.toggle('sel', ch.dataset.id === id));
+  const ev = eventosDe(id), eps = episodiosDe(ev, d), d30 = GEN - 30 * DIA;
+  const e30 = eps.filter(([a, b]) => (b || GEN) > d30);
+  const largo = ([a, b]) => ((b || GEN) - a) >= 10 * MIN;
+  const reales = e30.filter(largo), micro = e30.length - reales.length;
+  const offMin = e30.reduce((s, [a, b]) => s + ((b || GEN) - Math.max(a, d30)) / MIN, 0);
+  const cubre = Math.min(30 * 1440, f.desde ? (GEN - Math.max(f.desde, d30)) / MIN : 30 * 1440);
+  const disp = cubre > 0 ? Math.max(0, 100 - offMin / cubre * 100) : null;
+  const cerr = reales.filter(e => e[1]).map(([a, b]) => (b - a) / MIN).sort((x, y) => x - y);
+  const med = cerr.length ? cerr[Math.floor(cerr.length / 2)] : null;
+  const hOff = Array(24).fill(0), hOn = Array(24).fill(0);
+  reales.forEach(([a, b]) => { if (a >= d30) hOff[horaAR(a)]++; if (b) hOn[horaAR(b)]++; });
+  const noct = reales.filter(([a, b]) => esNoct(a, b)).length;
+  const ult = eps[eps.length - 1];
+  const onDesde = d.online ? (ult && ult[1]) : null;
+  const offDesde = d.online ? null : (ult ? ult[0] : d.corte);
+  const sd = f.sd || [];
+
+  const diag = [];
+  if (!d.online) {
+    const m = (GEN - offDesde) / MIN;
+    diag.push(['r', `Está <b>offline hace ${durF(m)}</b>` + (med ? `; sus cortes suelen durar ${durF(med)}` : '') + (m > 1440 ? '. <b>No volvió sola</b>: hay que contactar al local.' : '.')]);
+  }
+  if (reales.length >= 3 && noct / reales.length >= .5) diag.push(['a', `${noct} de ${reales.length} cortes empiezan de noche y vuelven a la mañana: parece que <b>cortan la luz o el internet al cerrar el local</b>.`]);
+  if (micro >= 8) diag.push(['a', `Tuvo <b>${micro} micro-cortes</b> (menos de 10 min) en 30 días: señal de <b>wifi o internet inestable</b>.`]);
+  if (st.patron && !/noche|Micro/.test(st.patron)) diag.push(['a', 'Patrón detectado en todo el historial: <b>' + st.patron + '</b>.']);
+  if (d.tipo === 'SD') diag.push(['r', '<b>' + d.detalle + '</b>' + (/llena/i.test(d.detalle) ? ': no está grabando lo nuevo, hay que formatearla o cambiarla.' : '.')]);
+  else if (sd.length >= 4 && d.sd_pct >= 80) {
+    const a = sd[Math.max(0, sd.length - 8)], b = sd[sd.length - 1], ritmo = (b[1] - a[1]) / Math.max(1, (b[0] - a[0]) / DIA);
+    if (ritmo > 0.3) diag.push(['a', `La SD está al ${d.sd_pct}% y sube ~${ritmo.toFixed(1)}% por día: se llenaría en unos ${Math.ceil((98 - d.sd_pct) / ritmo)} días.`]);
+  }
+  if (!diag.length) diag.push(['v', d.online ? 'Sin problemas a la vista en los últimos 30 días.' : 'Sin más datos.']);
+
+  const col = d.online ? 'c-on' : 'c-off';
+  $('ficha').innerHTML = `
+  <div class="card"><div class="fhead"><div><div class="t">${d.nombre}</div><div class="mut">${d.locacion} · ${d.modelo}</div></div>
+    <span class="chip ${col}" style="font-size:13px;padding:4px 12px">${d.online ? 'Online' : 'Offline'}</span></div>
+    <div class="fmeta">
+      <div><b>ID de cámara</b>${d.id}</div>
+      <div><b>${d.online ? 'Online desde' : 'Sin conexión desde'}</b>${d.online ? (onDesde ? fF(onDesde) : '<span class="mut">más de 30 días</span>') : (offDesde ? fF(offDesde) : '<span class="mut">sin dato</span>')}</div>
+      <div><b>Memoria SD</b>${d.sd_total ? d.sd_pct + '% de ' + d.sd_total + ' GB' : '<span class="mut">sin dato</span>'}${d.tipo === 'SD' ? ' · <span class="bad">' + d.detalle + '</span>' : ''}</div>
+      <div><b>Última actividad</b>${d.ultima ? fF(d.ultima) : '—'}</div>
+      <div><b>Historial desde</b>${f.desde ? fD(f.desde) : '—'}</div>
+    </div></div>
+  <div class="fkpis">
+    <div class="kpi"><div class="l">Cortes (30 días)</div><div class="v">${reales.length}</div><div class="mini">de 10 min o más</div></div>
+    <div class="kpi"><div class="l">Micro-cortes</div><div class="v">${micro}</div><div class="mini">menos de 10 min</div></div>
+    <div class="kpi"><div class="l">Tiempo online</div><div class="v ${disp === null ? '' : disp >= 95 ? 'ok' : disp >= 80 ? 'warn' : 'bad'}">${disp === null ? '—' : disp.toFixed(1) + '%'}</div><div class="mini">últimos 30 días</div></div>
+    <div class="kpi"><div class="l">Tiempo offline</div><div class="v">${durF(offMin)}</div><div class="mini">en total</div></div>
+    <div class="kpi"><div class="l">Corte típico</div><div class="v">${med === null ? '—' : durF(med)}</div><div class="mini">duración mediana</div></div>
+    <div class="kpi"><div class="l">Volvió sola</div><div class="v">${cerr.length}</div><div class="mini">veces</div></div>
+  </div>
+  <div class="card fdiag"><h3>Diagnóstico</h3>${diag.map(([c, t]) => '<p class="' + c + '">' + t + '</p>').join('')}</div>
+  <div class="card"><h3>Línea de tiempo · últimos 30 días</h3>
+    <div class="ley"><span><i style="background:#16a34a"></i>Online</span><span><i style="background:#dc2626"></i>Offline</span><span><i style="background:#e6e7ef"></i>Sin datos</span><span class="mut">cada fila es un día, de 0 a 24 h</span></div>
+    ${lineaTiempo(eps, f.desde)}</div>
+  <div class="fgrid">
+    <div class="card"><h3>¿A qué hora se corta y a qué hora vuelve? <span class="mut" style="font-weight:400;font-size:12.5px">(30 días)</span></h3>
+      <div class="ley"><span><i style="background:#dc2626"></i>Se corta</span><span><i style="background:#16a34a"></i>Vuelve</span></div>${barrasHora(hOff, hOn)}</div>
+    <div class="card"><h3>Memoria SD</h3>${graficoSD(sd)}</div>
+  </div>
+  <div class="card"><h3>Últimos cortes</h3><div class="wrap" style="max-height:none"><table><thead><tr><th>Se cortó</th><th>Volvió</th><th>Duró</th><th>Tipo</th></tr></thead><tbody>
+    ${eps.slice(-15).reverse().map(([a, b]) => { const m = ((b || GEN) - a) / MIN;
+      return `<tr><td>${fF(a)}</td><td>${b ? fF(b) : '<b class="bad">sigue offline</b>'}</td><td>${durF(m)}</td><td class="mut">${m < 10 ? 'Micro-corte' : esNoct(a, b) ? 'Noche (cierre del local)' : 'Corte'}</td></tr>`; }).join('')
+      || '<tr><td colspan="4" class="mut">Sin cortes registrados en los últimos 31 días.</td></tr>'}
+  </tbody></table></div></div>`;
+}
+
+function lineaTiempo(eps, desde){
+  const W = 1000, rh = 10, gap = 4, n = 30, x0 = 44, ancho = W - x0;
+  const hoy = Math.floor((GEN - 3 * HR) / DIA) * DIA + 3 * HR;       // 00:00 de hoy (hora argentina)
+  let s = `<svg class="fsvg" viewBox="0 0 ${W} ${n * (rh + gap) + 16}" width="100%">`;
+  for (let i = 0; i < n; i++) {
+    const a = hoy - (n - 1 - i) * DIA, b = a + DIA, y = i * (rh + gap), X = t => x0 + (t - a) / DIA * ancho;
+    s += `<text x="0" y="${y + 9}">${fD(a)}</text><rect x="${x0}" y="${y}" width="${ancho}" height="${rh}" rx="2" fill="#16a34a" opacity=".85"/>`;
+    if (desde && desde > a) s += `<rect x="${x0}" y="${y}" width="${(Math.min(desde, b) - a) / DIA * ancho}" height="${rh}" fill="#e6e7ef"/>`;
+    eps.forEach(([p, q]) => { const s1 = Math.max(p, a, desde || 0), e1 = Math.min(q || GEN, b, GEN);
+      if (e1 > s1) s += `<rect x="${X(s1)}" y="${y}" width="${Math.max(1.5, (e1 - s1) / DIA * ancho)}" height="${rh}" fill="#dc2626"><title>${fF(p)} → ${q ? fF(q) : 'sigue'}</title></rect>`; });
+    if (b > GEN) s += `<rect x="${X(GEN)}" y="${y}" width="${(b - GEN) / DIA * ancho}" height="${rh}" fill="#f0f1f6"/>`;
+  }
+  const yb = n * (rh + gap) + 11;
+  [0, 6, 12, 18, 24].forEach(h => s += `<text x="${x0 + h / 24 * ancho - (h === 24 ? 16 : 0)}" y="${yb}">${String(h).padStart(2, '0')} h</text>`);
+  return s + '</svg>';
+}
+function barrasHora(a, b){
+  const W = 480, H = 140, mx = Math.max(1, ...a, ...b), bw = (W - 8) / 24;
+  let s = `<svg class="fsvg" viewBox="0 0 ${W} ${H + 16}" width="100%">`;
+  for (let h = 0; h < 24; h++) {
+    const x = 4 + h * bw, ha = a[h] / mx * H, hb = b[h] / mx * H;
+    s += `<rect x="${x + 1}" y="${H - ha}" width="${bw / 2 - 1.5}" height="${ha}" fill="#dc2626" rx="1.5"><title>${h} h: ${a[h]} cortes</title></rect>`
+       + `<rect x="${x + bw / 2}" y="${H - hb}" width="${bw / 2 - 1.5}" height="${hb}" fill="#16a34a" rx="1.5"><title>${h} h: ${b[h]} vueltas</title></rect>`;
+    if (h % 3 === 0) s += `<text x="${x}" y="${H + 12}">${String(h).padStart(2, '0')}</text>`;
+  }
+  return s + '</svg>' + (mx === 1 && !a.some(Boolean) ? '<div class="mini">Sin cortes de 10 min o más en los últimos 30 días.</div>' : '');
+}
+function graficoSD(p){
+  if (!p.length) return '<div class="mut">Todavía no hay historial de memoria. Se guarda un dato por día desde el 11/12/2026, así que el gráfico se va armando solo.</div>';
+  const W = 480, H = 140, x0 = 30, t0 = p[0][0], t1 = Math.max(p[p.length - 1][0], t0 + DIA);
+  const X = t => x0 + (t - t0) / (t1 - t0) * (W - x0 - 8), Y = v => 8 + (H - 8) * (1 - v / 100);
+  let s = `<svg class="fsvg" viewBox="0 0 ${W} ${H + 16}" width="100%">`;
+  [0, 50, 100].forEach(v => s += `<line x1="${x0}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#f0f1f6"/><text x="0" y="${Y(v) + 3}">${v}%</text>`);
+  s += `<line x1="${x0}" x2="${W}" y1="${Y(98)}" y2="${Y(98)}" stroke="#dc2626" stroke-dasharray="4 3"/><text x="${W - 34}" y="${Y(98) - 4}" style="fill:#dc2626">llena</text>`;
+  if (p.length > 1) s += `<polyline fill="none" stroke="#5b47c7" stroke-width="2.2" points="${p.map(([t, v]) => X(t) + ',' + Y(v)).join(' ')}"/>`;
+  p.forEach(([t, v]) => s += `<circle cx="${X(t)}" cy="${Y(v)}" r="3" fill="#5b47c7"><title>${fD(t)}: ${v}%</title></circle>`);
+  s += `<text x="${x0}" y="${H + 12}">${fD(t0)}</text><text x="${W - 34}" y="${H + 12}">${fD(t1)}</text>`;
+  return s + '</svg><div class="mini">% ocupado, un dato por día' + (p.length < 5 ? ' · se empezó a guardar hace poco, se va completando con cada actualización' : '') + '</div>';
+}
 vista(location.hash.slice(1));
 </script></body></html>"""
 
 fecha = datetime.now(ZoneInfo("America/Argentina/Cordoba")).strftime("%d/%m/%Y %H:%M")
 salida = (HTML.replace("__STATS__", json.dumps(STATS, ensure_ascii=False))
               .replace("__DATA__", json.dumps(camaras, ensure_ascii=False))
+              .replace("__FICHAS__", FICHAS_JSON)
               .replace("__FECHA__", fecha)
               .replace("__LOGO__", logo_html))
 with open("buscador.html", "w", encoding="utf-8") as f:
