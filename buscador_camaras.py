@@ -387,6 +387,12 @@ td:first-child{font-weight:500}
 .fdiag p.r{background:var(--bad-soft)}.fdiag p.a{background:var(--warn-soft)}.fdiag p.v{background:var(--ok-soft)}
 .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .fsvg text{font-size:10px;fill:var(--mut)}
+.qtop{display:grid;grid-template-columns:200px 1fr;gap:22px;align-items:center}
+.qg{text-align:center}.qg .n{font-size:40px;font-weight:700;line-height:1;margin-top:-44px}.qg .t{font-weight:600;margin-top:4px}
+.qk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.qk div{background:var(--line2);border-radius:10px;padding:10px 12px}
+.qk b{display:block;font-size:19px}.qk span{font-size:12px;color:var(--ink2)}
+.qt p{margin:0 0 6px;padding:8px 12px;border-radius:8px;background:var(--warn-soft)}.qt p.r{background:var(--bad-soft)}.qt p.v{background:var(--ok-soft)}.qt p.n{background:var(--line2)}
+@media(max-width:860px){.qtop{grid-template-columns:1fr}.qk{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .fheat{display:grid;grid-template-columns:44px repeat(24,minmax(0,1fr));gap:2px;font-size:10px}
 .fheat div{height:20px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-weight:600}
 .fheat.fbig div{height:34px;font-size:11.5px}
@@ -810,6 +816,7 @@ function mostrarFicha(id){
     <div class="kpi"><div class="l">Volvió sola</div><div class="v">${cerr.length}</div><div class="mini">veces</div></div>
   </div>
   <div class="card fdiag"><h3>Diagnóstico</h3>${diag.map(([c, t]) => '<p class="' + c + '">' + t + '</p>').join('')}</div>
+  ${calidadInternet(id, d, f)}
   <div class="card"><h3>Línea de tiempo · últimos 30 días</h3>
     <div class="ley"><span><i style="background:#16a34a"></i>Online</span><span><i style="background:#dc2626"></i>Offline</span><span><i style="background:#e6e7ef"></i>Sin datos</span><span class="mut">cada fila es un día, de 0 a 24 h</span></div>
     ${lineaTiempo(eps, f.desde)}</div>
@@ -859,6 +866,108 @@ function barrasHora(a, b){
   return `<p style="margin:0 0 4px;font-size:14px">${frase}</p><div class="mini" style="margin:0 0 14px">${det}</div>
     <div class="ffr"><span></span><span class="mut">Se cortó</span><span></span><span class="mut">Volvió</span><span></span>
     ${FR.map((f, i) => `<span><b>${f[0]}</b><br><span class="mut">${f[1]}</span></span>${barra(fo[i], '#dc2626')}${barra(fv[i], '#16a34a')}`).join('')}</div>`;
+}
+
+// ================= Calidad de internet (desde el historial de conexión) =================
+// Ningún modelo reporta la señal wifi a Tuya: se mide con los cortes y micro-cortes registrados.
+function metricasRed(id, d){
+  const f = FICHAS.c[id];
+  if (!f || !f.desde) return null;
+  const hoy0 = Math.floor((GEN - 3 * HR) / DIA) * DIA + 3 * HR, ini = hoy0 - 13 * DIA;
+  if (GEN - Math.max(f.desde, ini) < 2 * DIA) return null;                 // menos de 2 días de datos
+  const eps = episodiosDe(eventosDe(id), d);
+  const dias = [...Array(14)].map((_, i) => ({a: ini + i * DIA, m: 0, h: 0, ok: ini + (i + 1) * DIA > f.desde}));
+  const hMicro = Array(24).fill(0);
+  let largos = 0, offMs = 0;
+  eps.forEach(([p, q]) => {
+    const fin = q || GEN, dur = fin - p;
+    if (fin <= ini) return;
+    if (dur < 10 * MIN && p >= ini) { const k = Math.floor((p - ini) / DIA); if (dias[k]) dias[k].m++; hMicro[horaAR(p)]++; }
+    if (dur >= HR && p >= ini) largos++;
+    dias.forEach(x => { const a = Math.max(p, x.a), b = Math.min(fin, x.a + DIA, GEN); if (b > a) { x.h += (b - a) / HR; offMs += b - a; } });
+  });
+  const cubre = GEN - Math.max(f.desde, ini), nd = cubre / DIA;
+  const micro = dias.reduce((a, x) => a + x.m, 0), mPD = micro / nd, on = Math.max(0, 100 - offMs / cubre * 100);
+  const s1 = dias.slice(0, 7).reduce((a, x) => a + x.m, 0), s2 = dias.slice(7).reduce((a, x) => a + x.m, 0);
+  const score = Math.max(0, Math.min(100, Math.round(100 - mPD * 4 - largos / nd * 14 * 3 - (100 - on) * 1.5)));
+  return {dias, hMicro, largos, mPD, on, s1, s2, score, micro};
+}
+let FLOTA_RED = null;
+function flotaRed(){
+  if (FLOTA_RED) return FLOTA_RED;
+  const ms = DATA.map(x => metricasRed(x.id, x)).filter(Boolean);
+  const med = v => { const o = v.slice().sort((a, b) => a - b); return o.length ? o[Math.floor(o.length / 2)] : 0; };
+  return FLOTA_RED = {n: ms.length, score: med(ms.map(m => m.score)), mPD: ms.reduce((a, m) => a + m.mPD, 0) / Math.max(1, ms.length)};
+}
+function calidadInternet(id, d, f){
+  const m = metricasRed(id, d);
+  const tit = '<h3>Calidad de internet</h3><div class="mini" style="margin:-6px 0 14px">últimos 14 días · medida con los cortes y micro-cortes de la cámara, comparada con el resto de la flota</div>';
+  if (!m) {
+    const apto = !!(f && f.ev && f.ev.length) || d.sd_total != null;
+    return '<div class="card qt">' + tit + (apto
+      ? '<p class="n">Todavía no hay suficientes días de historial para esta cámara. Se completa sola con las próximas actualizaciones.</p>'
+      : '<p class="n">El modelo <b>' + d.modelo + '</b> no es apto para medir la calidad de internet: no reporta su historial de conexión.</p>') + '</div>';
+  }
+  const fl = flotaRed();
+  const col = m.score >= 80 ? 'var(--ok)' : m.score >= 55 ? 'var(--warn)' : 'var(--bad)', txt = m.score >= 80 ? 'Estable' : m.score >= 55 ? 'Inestable' : 'Mala';
+  const ang = m.score / 100 * Math.PI;
+  const gauge = `<svg viewBox="0 0 200 110" width="190"><path d="M15 100 A85 85 0 0 1 185 100" fill="none" stroke="#f0f1f6" stroke-width="16" stroke-linecap="round"/>`
+    + (m.score > 0 ? `<path d="M15 100 A85 85 0 0 1 ${(100 - 85 * Math.cos(ang)).toFixed(1)} ${(100 - 85 * Math.sin(ang)).toFixed(1)}" fill="none" stroke="${col}" stroke-width="16" stroke-linecap="round"/>` : '') + '</svg>';
+  const poco = m.s1 + m.s2 < 4 || Math.max(m.s1, m.s2) < 7;
+  const tend = poco ? 0 : Math.round((m.s2 - m.s1) / Math.max(1, m.s1) * 100);
+  const tendTxt = poco ? '<span class="mut">sin cambios</span>' : tend > 15 ? `<span class="bad">▲ peor ${tend}%</span>` : tend < -15 ? `<span class="ok">▼ mejor ${-tend}%</span>` : '<span class="mut">pareja</span>';
+
+  // Tendencias y lógica de horario, en texto corto
+  const t = [], hh = h => String(h).padStart(2, '0');
+  const p1 = m.s1 / 7, p2 = m.s2 / 7;
+  if (!poco && tend > 15) t.push(['r', `Los micro-cortes <b>van en aumento</b>: de ${p1.toFixed(1)} a ${p2.toFixed(1)} por día (última semana vs la anterior). La conexión está empeorando.`]);
+  else if (!poco && tend < -15) t.push(['v', `Los micro-cortes <b>van bajando</b>: de ${p1.toFixed(1)} a ${p2.toFixed(1)} por día. La conexión está mejorando.`]);
+  else if (m.micro) t.push(['n', `Los micro-cortes se mantienen parejos (~${m.mPD.toFixed(1)} por día).`]);
+  // Racha: desde qué día cambió
+  const conDato = m.dias.filter(x => x.ok);
+  const salto = conDato.findIndex((x, i) => i >= 2 && x.m >= 3 && conDato.slice(i).every(y => y.m >= 2));
+  if (salto > 0 && tend > 15) t.push(['a', `El cambio arrancó el <b>${fD(conDato[salto].a)}</b>: desde ese día tiene micro-cortes todos los días. Conviene preguntar al local si tocaron el router o movieron la cámara.`]);
+  // Horario de los micro-cortes
+  if (m.micro >= 6) {
+    const fr = [['la madrugada (0 a 6 h)', 0], ['la mañana (6 a 12 h)', 6], ['la tarde (12 a 18 h)', 12], ['la noche (18 a 24 h)', 18]].map(([n, h]) => [n, m.hMicro.slice(h, h + 6).reduce((a, b) => a + b, 0), h]);
+    fr.sort((a, b) => b[1] - a[1]);
+    const bh = m.hMicro.slice(fr[0][2], fr[0][2] + 6), pico = fr[0][2] + bh.indexOf(Math.max(...bh));
+    if (fr[0][1] / m.micro >= .45) t.push(['a', `Los micro-cortes se concentran a <b>${fr[0][0]}</b> (${Math.round(fr[0][1] * 100 / m.micro)}%), sobre todo cerca de las <b>${hh(pico)} h</b>: puede ser la hora de más uso del wifi del local o algo que se enciende a esa hora.`]);
+    else t.push(['n', 'Los micro-cortes no siguen un horario fijo: pasan a cualquier hora.']);
+  }
+  if (fl.mPD > 0 && m.mPD > fl.mPD * 2 && m.mPD >= 2) t.push(['r', `Tiene <b>${(m.mPD / fl.mPD).toFixed(1)} veces más micro-cortes</b> que el promedio de la flota: probable wifi débil o router que se reinicia.`]);
+  if (m.largos >= 3) t.push(['a', `Tuvo <b>${m.largos} cortes de más de 1 hora</b>: eso suele ser luz o internet del local caído, no la señal.`]);
+  else if (m.micro && m.largos <= 1) t.push(['v', 'Casi no tiene cortes largos: la luz del local no parece ser el problema.']);
+  if (!t.length) t.push(['v', 'Conexión estable: sin micro-cortes ni cortes largos en los últimos 14 días.']);
+
+  // Gráfico día por día
+  const W = 1000, H = 150, x0 = 8, bw = (W - x0) / 14, mx = Math.max(4, ...m.dias.map(x => x.m)), mh = Math.max(6, ...m.dias.map(x => x.h));
+  let g = `<svg class="fsvg" viewBox="0 0 ${W} ${H + 22}" width="100%">`;
+  m.dias.forEach((x, i) => {
+    const X = x0 + i * bw;
+    if (!x.ok) { g += `<rect x="${X + bw * .1}" y="${H - 6}" width="${bw * .8}" height="6" rx="3" fill="#e6e7ef"/>`; }
+    else {
+      const a = x.m / mx * (H - 20), b = Math.min(24, x.h) / mh * (H - 20), hs = x.h >= 1 ? Math.round(x.h) + 'h' : x.h > 0.05 ? Math.round(x.h * 60) + 'm' : '';
+      if (x.m) g += `<rect x="${X + bw * .12}" y="${H - a}" width="${bw * .36}" height="${a}" rx="3" fill="#f59e0b"><title>${fD(x.a)}: ${x.m} micro-cortes</title></rect><text x="${X + bw * .3}" y="${H - a - 4}" text-anchor="middle" style="fill:#b45309;font-weight:600">${x.m}</text>`;
+      if (b > 0.5) g += `<rect x="${X + bw * .52}" y="${H - b}" width="${bw * .36}" height="${b}" rx="3" fill="#dc2626"><title>${fD(x.a)}: ${x.h.toFixed(1)} h offline</title></rect><text x="${X + bw * .7}" y="${H - b - 4}" text-anchor="middle" style="fill:#b91c1c;font-weight:600">${hs}</text>`;
+    }
+    g += `<text x="${X + bw / 2}" y="${H + 15}" text-anchor="middle">${fD(x.a)}</text>`;
+  });
+  const yf = H - fl.mPD / mx * (H - 20);
+  if (fl.mPD > 0 && yf > 10) g += `<line x1="${x0}" x2="${W}" y1="${yf}" y2="${yf}" stroke="#a5b4fc" stroke-width="2" stroke-dasharray="6 4"/>`;
+  g += '</svg>';
+
+  return `<div class="card qt">${tit}
+    <div class="qtop"><div class="qg">${gauge}<div class="n" style="color:${col}">${m.score}</div><div class="t" style="color:${col}">${txt}</div><div class="mini">la flota promedia ${fl.score}</div></div>
+      <div><div class="qk">
+        <div><b>${m.mPD.toFixed(1)} <small class="mut" style="font-size:12px;font-weight:400">(flota ${fl.mPD.toFixed(1)})</small></b><span>micro-cortes por día</span></div>
+        <div><b>${m.largos}</b><span>cortes de más de 1 h</span></div>
+        <div><b>${m.on.toFixed(1)}%</b><span>tiempo online</span></div>
+        <div><b>${tendTxt}</b><span>micro-cortes vs semana anterior</span></div>
+      </div><div class="mini" style="margin-top:10px">Puntaje de 0 a 100: baja con cada micro-corte, cada corte largo y el tiempo offline. 80 o más es una conexión estable. Las cámaras no informan la señal wifi, por eso se mide así.</div></div></div>
+    <div class="ley" style="margin-top:16px"><span><i style="background:#f59e0b"></i>Micro-cortes (menos de 10 min)</span><span><i style="background:#dc2626"></i>Tiempo offline</span><span><i style="background:#a5b4fc"></i>Promedio de micro-cortes de la flota</span><span><i style="background:#e6e7ef"></i>Sin datos</span></div>
+    ${g}
+    <div style="margin-top:10px">${t.map(([c, x]) => '<p class="' + c + '">' + x + '</p>').join('')}</div></div>`;
 }
 function mapaOffline(eps, desde){
   // Minutos offline / minutos con datos, por hora del día y por día de la semana × hora
