@@ -101,22 +101,10 @@ def traer_eventos(dev_id):
             break
     return eventos
 
-import threading
-from collections import Counter, defaultdict
-DIAG_LOCK = threading.Lock()
-DIAG_CODES = defaultdict(Counter)          # modelo -> códigos de estado que reporta
-DIAG_RED = defaultdict(list)               # código de red/señal -> valores de muestra
-PAL_RED = ("signal", "wifi", "rssi", "net", "4g", "lte", "csq")
-
 def procesar(par):
     d, locacion = par
     online = bool(d.get("online"))
     st = leer_status(d)
-    with DIAG_LOCK:                        # diagnóstico: qué datos manda cada modelo (sin IDs)
-        DIAG_CODES[d.get("product_name") or d.get("model", "?")].update(st.keys())
-        for k, v in st.items():
-            if any(w in k.lower() for w in PAL_RED) and len(DIAG_RED[k]) < 15:
-                DIAG_RED[k].append(v if isinstance(v, (int, float, bool)) else str(v)[:40])
 
     sd_total = sd_pct = None
     sd_estado = st.get("sd_status")
@@ -193,11 +181,6 @@ off = total - on
 sd = sum(1 for c in camaras if c["tipo"] == "SD")
 pct = round(on * 100 / total, 1) if total else 0
 print(f"Total: {total} | Online: {on} | Offline: {off} | Disponibilidad: {pct}% | Problemas de SD: {sd}")
-
-print("=== Diagnóstico: códigos de estado por modelo ===")
-for mod, cnt in sorted(DIAG_CODES.items(), key=lambda x: -sum(x[1].values())):
-    print(f"[{mod}] " + ", ".join(f"{k}({n})" for k, n in sorted(cnt.items())))
-print("=== Códigos de red/señal ===", dict(DIAG_RED) if DIAG_RED else "ninguno")
 
 # ---------- Ficha por cámara: eventos de los últimos días + historial de SD ----------
 VENTANA_MIN = 31 * 1440
