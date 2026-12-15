@@ -939,6 +939,7 @@ function calidadInternet(id, d, f){
   if (m.largos >= 3) t.push(['a', `Tuvo <b>${m.largos} cortes de más de 1 hora</b>: eso suele ser luz o internet del local caído, no la señal.`]);
   else if (m.micro && m.largos <= 1) t.push(['v', 'Casi no tiene cortes largos: la luz del local no parece ser el problema.']);
   if (!t.length) t.push(['v', 'Conexión estable: sin micro-cortes ni cortes largos en los últimos 14 días.']);
+  if (m.on < 50) t.splice(0, t.length, ['r', `Estuvo <b>offline el ${Math.round(100 - m.on)}%</b> de estos 14 días${d.online ? '' : ' y sigue sin conexión'}: con tan poco tiempo online no se puede medir la calidad del internet. Primero hay que lograr que vuelva a conectarse.`]);
 
   // Gráfico día por día
   const W = 1000, H = 150, x0 = 8, bw = (W - x0) / 14, mx = Math.max(4, ...m.dias.map(x => x.m)), mh = Math.max(6, ...m.dias.map(x => x.h));
